@@ -1,0 +1,33 @@
+{
+  "name": "asknami",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "brand": "node scripts/make-brand.mjs",
+    "test:engine": "node scripts/verify-forms.cjs",
+    "test:storage": "node scripts/verify-storage.cjs",
+    "test:video": "node scripts/verify-video.cjs",
+    "supabase:check": "node scripts/check-supabase.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@supabase/supabase-js": "2.117.1",
+    "next": "16.4.6",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "server-only": "^0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "sharp": "0.35.5",
+    "typescript": "^5"
+  }
+}
