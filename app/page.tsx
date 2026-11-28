@@ -2,7 +2,7 @@ import Image from 'next/image'
 import { quotaFor } from '@/lib/engine'
 import { clientStrings, t } from '@/lib/i18n'
 import { deviceId, pageLang } from '@/lib/request'
-import { MAX_QUESTION, MAX_SUGGESTION, videoMaxMb, videoMaxSeconds, whatsappNumber } from '@/lib/site'
+import { aiAnswers, MAX_QUESTION, MAX_SUGGESTION, videoMaxMb, videoMaxSeconds, whatsappNumber } from '@/lib/site'
 import { POPULAR, SUGGEST_TOPICS } from '@/lib/topics'
 import { ChannelBar, Tools } from './components/Chrome'
 import HomeClient from './components/HomeClient'
@@ -35,6 +35,7 @@ export default async function Home(props: PageProps<'/'>) {
           max={MAX_QUESTION}
           maxSuggestion={MAX_SUGGESTION}
           whatsapp={Boolean(whatsappNumber())}
+          aiAnswers={aiAnswers()}
           videoMaxMb={videoMaxMb()}
           videoMaxSeconds={videoMaxSeconds()}
         />

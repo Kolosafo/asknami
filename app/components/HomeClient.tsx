@@ -167,7 +167,7 @@ function clock(s: number) {
 
 export default function HomeClient(props: {
   lang: 'en' | 'ha'; S: Strings; topics: Topic[]; suggestTopics: { key: string; label: string }[]
-  quota: Quota; max: number; maxSuggestion: number; whatsapp: boolean; videoMaxMb: number; videoMaxSeconds: number
+  quota: Quota; max: number; maxSuggestion: number; whatsapp: boolean; aiAnswers: boolean; videoMaxMb: number; videoMaxSeconds: number
 }) {
   const { lang, S, max } = props
   const [question, setQuestion] = useState('')
@@ -322,7 +322,7 @@ export default function HomeClient(props: {
         {video && <p className="video-hint">{fmt(S['video.hint'], { s: maxLabel, mb: props.videoMaxMb })}</p>}
         {voice.status && <p className={`voice-status${voice.status.bad ? ' is-low' : ''}`} aria-live="polite">{voice.status.text}</p>}
         <p className="ask-wait">{S['ask.wait']}</p>
-        <p className="ask-disclosure">{S['ask.disclosure']}</p>
+        <p className="ask-disclosure">{S[props.aiAnswers ? 'ask.disclosure' : 'ask.disclosure_team']}</p>
         <p className={`quota${quota.left <= 0 ? ' is-out' : ''}`}>
           <span className="quota-count">{quota.left > 0 ? fmt(S['quota.left'], quota) : S['quota.none']}</span>
         </p>

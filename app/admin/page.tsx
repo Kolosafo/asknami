@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { adminConfigured, isAdmin } from '@/lib/admin'
 import { PASSAGE_BY_ID } from '@/lib/corpus'
-import { claudeConfigured, site } from '@/lib/site'
+import { aiAnswers, site } from '@/lib/site'
 import { lagosDay, read, type StoredQuestion } from '@/lib/store'
 import { SUGGEST_TOPICS, topicLabel } from '@/lib/topics'
 import { answerPending, clearContact, closePending, editAnswer, login, logout, resolveReport, retryVideoCleanup, setPublished } from './actions'
@@ -11,6 +11,7 @@ export const metadata: Metadata = { title: 'Team dashboard', robots: { index: fa
 
 const TABS = [
   ['pending', 'Waiting for an answer'],
+  ['all', 'All questions'],
   ['answered', 'Answered by the team'],
   ['answers', 'All answers'],
   ['suggestions', 'Ideas'],
@@ -82,6 +83,7 @@ export default async function Admin(props: PageProps<'/admin'>) {
       },
       cleanup: db.questions.filter((q) => q.status !== 'pending' && q.video).map((q) => q.ref),
       pending: db.questions.filter((q) => q.status === 'pending').sort((a, b) => a.created_at.localeCompare(b.created_at)),
+      all: [...db.questions].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 300),
       answered: db.questions.filter((q) => q.status === 'answered').sort((a, b) => b.answered_at.localeCompare(a.answered_at)).slice(0, 100),
       answers: [...db.answers].sort((a, b) => b.id - a.id).slice(0, 200),
       askedFor: new Map(db.questions.map((q) => [q.answer_id, q.ref])),
@@ -96,7 +98,9 @@ export default async function Admin(props: PageProps<'/admin'>) {
       <div className="card-row" style={{ justifyContent: 'space-between' }}>
         <div>
           <h1>Team dashboard</h1>
-          <p className="muted">Answer model: {claudeConfigured() ? 'on' : 'off (set ANTHROPIC_API_KEY) — every new question comes here'}</p>
+          <p className="muted">{aiAnswers()
+            ? 'Automatic AI answers are on: Claude answers from Nami’s published statements, and the rest come here.'
+            : 'Every question is stored here for the team to answer. Only a question matching one of Nami’s published statements is answered at once.'}</p>
         </div>
         <form action={logout}><button className="btn btn-quiet" type="submit">Sign out</button></form>
       </div>
@@ -134,7 +138,7 @@ export default async function Admin(props: PageProps<'/admin'>) {
           <p className="muted">Questions the published material did not cover, oldest first. Write the answer in Muhammad Nami’s voice. The asker sees it when they track their reference.</p>
           {data.pending.length === 0 && <p>Nothing waiting. </p>}
           {data.pending.map((q) => (
-            <div className="card" key={q.ref}>
+            <div className="card" key={q.ref} id={q.ref}>
               <div className="card-meta">
                 <span className="ref">{q.ref}</span><span>{when(q.created_at)}</span><span>{q.lang === 'ha' ? 'Hausa' : 'English'}</span>
                 <span>{q.kind === 'video' ? `Video question${q.video?.seconds ? ` · ${Math.floor(q.video.seconds / 60)}:${String(q.video.seconds % 60).padStart(2, '0')}` : ''}${q.video ? ` · ${(q.video.bytes / 1048576).toFixed(1)} MB` : ''}` : q.kind === 'personal' ? 'Personal question' : q.kind === 'unavailable' ? 'Answer service was down' : 'Not in published material'}</span>
@@ -164,6 +168,33 @@ export default async function Admin(props: PageProps<'/admin'>) {
               <form action={closePending} className="card-row"><input type="hidden" name="ref" value={q.ref} /><button className="btn btn-quiet" type="submit">Close without answering</button></form>
             </div>
           ))}
+        </section>
+      )}
+
+      {tab === 'all' && (
+        <section>
+          <p className="muted">Every question that has come in, newest first (up to 300).</p>
+          {data.all.length === 0 && <p>No questions yet.</p>}
+          {data.all.map((q) => {
+            const a = q.answer_id ? data.answerById.get(q.answer_id) : undefined
+            const status = q.status === 'pending' ? 'Waiting for the team'
+              : q.status === 'answered' ? 'Answered by the team'
+              : q.status === 'answered_auto' ? (q.kind === 'generated' ? 'Answered by AI' : 'Answered at once (published statement)')
+              : q.status === 'closed' ? 'Closed without an answer' : 'Declined'
+            return (
+              <div className="card" key={q.ref}>
+                <div className="card-meta">
+                  <span className="ref">{q.ref}</span><span>{when(q.created_at)}</span><span>{q.lang === 'ha' ? 'Hausa' : 'English'}</span>
+                  <span>{q.kind === 'video' ? 'Video question · ' : ''}{status}</span>
+                  {q.status === 'pending' && <Link href={`/admin?tab=pending#${q.ref}`}>Answer it →</Link>}
+                  {a?.published && <Link href={`/a/${a.id}`}>Published answer</Link>}
+                </div>
+                <p className="card-q">{q.question || (q.kind === 'video' ? 'Video question (no note)' : '')}</p>
+                {a && <p className="card-answer">{a.answer}</p>}
+                <Contact q={q} tab="all" />
+              </div>
+            )
+          })}
         </section>
       )}
 

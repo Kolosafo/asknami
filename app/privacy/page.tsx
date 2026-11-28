@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { t } from '@/lib/i18n'
 import { pageLang } from '@/lib/request'
-import { site } from '@/lib/site'
+import { aiAnswers, site } from '@/lib/site'
 import { PageShell } from '../components/Chrome'
 
 export const metadata: Metadata = { title: 'Privacy notice', alternates: { canonical: '/privacy' } }
@@ -46,7 +46,7 @@ export default async function Privacy(props: PageProps<'/privacy'>) {
 
         <h2>Who else handles it</h2>
         <ul>
-          <li>Your question’s text is sent to Anthropic, the company that provides the AI model used to prepare answers from published sources. It is used to produce the answer, not to identify you.</li>
+          {aiAnswers() && <li>Your question’s text is sent to Anthropic, the company that provides the AI model used to prepare answers from published sources. It is used to produce the answer, not to identify you.</li>}
           <li>Supabase stores questions, answers, optional contact details, suggestions, feedback and reports in a private database, and video questions in private file storage. Our hosting provider runs the website on our behalf.</li>
           <li>We do not sell information, and we use no advertising or tracking cookies.</li>
         </ul>

@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { t } from '@/lib/i18n'
 import { pageLang } from '@/lib/request'
-import { dailyLimit, site } from '@/lib/site'
+import { aiAnswers, dailyLimit, site } from '@/lib/site'
 import { PageShell } from '../components/Chrome'
 
 export const metadata: Metadata = { title: 'Terms of use', alternates: { canonical: '/terms' } }
@@ -10,6 +10,7 @@ export const metadata: Metadata = { title: 'Terms of use', alternates: { canonic
 export default async function Terms(props: PageProps<'/terms'>) {
   const lang = await pageLang(props.searchParams)
   const limit = dailyLimit()
+  const ai = aiAnswers()
   return (
     <PageShell lang={lang}>
       <article className="legal">
@@ -23,13 +24,23 @@ export default async function Terms(props: PageProps<'/terms'>) {
         <p>You can ask a question in writing, by voice or by video, send an idea, search questions already answered, and check on a question you sent.</p>
 
         <h2>How answers are made</h2>
-        <ul>
-          <li>Many answers are prepared by computer, using an AI model, from {site.candidate}’s own published plans, statements and record on <a href={site.officialSite}>{site.officialSite.replace('https://', '')}</a>. Each one shows the passages it comes from, so you can check it.</li>
-          <li>Answers marked “Checked and approved” were written or approved by his team.</li>
-          <li>When the published material does not answer a question, it is passed to his team with a reference you can use to check on it. The team aims to answer within 72 hours but cannot promise to answer every question.</li>
-          <li>Answers explain plans and positions. They are not promises of a particular outcome, and they are not legal, financial or professional advice.</li>
-          <li>A computer can get things wrong. If an answer looks wrong, use “Report this answer”. The source passages, and the official campaign website, are the authority.</li>
-        </ul>
+        {ai ? (
+          <ul>
+            <li>Many answers are prepared by computer, using an AI model, from {site.candidate}’s own published plans, statements and record on <a href={site.officialSite}>{site.officialSite.replace('https://', '')}</a>. Each one shows the passages it comes from, so you can check it.</li>
+            <li>Answers marked “Checked and approved” were written or approved by his team.</li>
+            <li>When the published material does not answer a question, it is passed to his team with a reference you can use to check on it. The team aims to answer within 72 hours but cannot promise to answer every question.</li>
+            <li>Answers explain plans and positions. They are not promises of a particular outcome, and they are not legal, financial or professional advice.</li>
+            <li>A computer can get things wrong. If an answer looks wrong, use “Report this answer”. The source passages, and the official campaign website, are the authority.</li>
+          </ul>
+        ) : (
+          <ul>
+            <li>Every question is stored and read by the team. A question that matches one of {site.candidate}’s published statements on <a href={site.officialSite}>{site.officialSite.replace('https://', '')}</a> is answered at once with that statement, which shows where it comes from.</li>
+            <li>Other questions are answered by the team, with a reference you can use to check on yours. The team aims to answer within 72 hours but cannot promise to answer every question.</li>
+            <li>Answers marked “Checked and approved” were written or approved by the team.</li>
+            <li>Answers explain plans and positions. They are not promises of a particular outcome, and they are not legal, financial or professional advice.</li>
+            <li>If an answer looks wrong, use “Report this answer”. The official campaign website is the authority.</li>
+          </ul>
+        )}
 
         <h2>Using the platform fairly</h2>
         <ul>
@@ -51,7 +62,7 @@ export default async function Terms(props: PageProps<'/terms'>) {
         </ul>
 
         <h2>Sharing</h2>
-        <p>You are welcome to share answers using the share buttons. Please do not change an answer’s wording when you share it, or present a computer-prepared answer as something he said in person.</p>
+        <p>You are welcome to share answers using the share buttons. Please do not change an answer’s wording when you share it{ai ? ', or present a computer-prepared answer as something he said in person' : ''}.</p>
 
         <h2>Changes</h2>
         <p>The platform may change, pause or stop at any time. These terms may be updated; the date above shows the latest version.</p>

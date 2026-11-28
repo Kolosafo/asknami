@@ -1,6 +1,6 @@
 import type { Citation } from './corpus'
 
-export type AnswerSource = 'official' | 'bank' | 'generated' | 'refused' | 'personal' | 'declined' | 'unavailable' | 'video'
+export type AnswerSource = 'official' | 'bank' | 'generated' | 'refused' | 'received' | 'personal' | 'declined' | 'unavailable' | 'video'
 
 /** What the page needs to draw one answer. Sent by /api/ask, and built server-side for answer pages. */
 export type AnswerView = {

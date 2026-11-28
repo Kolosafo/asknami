@@ -3,7 +3,7 @@ import { askClaude } from './claude'
 import { citationFor, type Citation } from './corpus'
 import { t, type Lang } from './i18n'
 import { similarity } from './match'
-import { claudeConfigured, dailyLimit, ipDailyLimit } from './site'
+import { aiAnswers, dailyLimit, ipDailyLimit } from './site'
 import { hashKey, lagosDay, newRef, pruneQuota, read, write, type StoredAnswer, type StoredQuestion } from './store'
 import type { AnswerSource, AnswerView } from './types'
 
@@ -40,9 +40,9 @@ export async function mayAsk(deviceId: string, ip: string): Promise<'ok' | 'devi
 }
 
 async function findApproved(question: string, lang: Lang): Promise<StoredAnswer | null> {
-  // With a model available, only a near-identical question reuses an answer;
-  // without one, a close match is better than passing every question on.
-  const threshold = claudeConfigured() ? 0.8 : 0.66
+  // Only a near-identical question reuses an answer: anything more specific
+  // (a place, a group, a detail) deserves its own answer from the team.
+  const threshold = 0.8
   return read((db) => {
     let best: StoredAnswer | null = null
     let score = 0
@@ -68,7 +68,8 @@ async function decide(question: string, lang: Lang): Promise<Outcome> {
   if (approved) {
     return { kind: 'bank', answer: approved.answer, citations: approved.citations, topic: approved.topic, approved }
   }
-  if (!claudeConfigured()) {
+  if (!aiAnswers()) {
+    // Team answering: stored as waiting, answered from /admin.
     return { kind: 'refused', answer: '', citations: [], topic: 'other', approved: null }
   }
   try {
@@ -120,9 +121,11 @@ export async function answerQuestion(question: string, lang: Lang, deviceId: str
     return { ref, answerId, left: Math.max(0, dailyLimit() - used) }
   })
 
-  const source: AnswerSource = outcome.kind === 'bank' ? (outcome.approved?.source === 'bank' ? 'bank' : 'official') : outcome.kind
+  const teamMode = !aiAnswers()
+  const source: AnswerSource = outcome.kind === 'bank' ? (outcome.approved?.source === 'bank' ? 'bank' : 'official')
+    : outcome.kind === 'refused' && teamMode ? 'received' : outcome.kind
   const text =
-    outcome.kind === 'refused' ? t(lang, 'answer.refused')
+    outcome.kind === 'refused' ? t(lang, teamMode ? 'answer.received' : 'answer.refused')
     : outcome.kind === 'personal' ? t(lang, 'answer.personal')
     : outcome.kind === 'declined' ? t(lang, 'answer.declined')
     : outcome.kind === 'unavailable' ? t(lang, 'answer.unavailable')

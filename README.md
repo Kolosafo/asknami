@@ -18,11 +18,9 @@ Production: `npm run build && npm start`.
 
 ## How answers work
 
-1. **Approved answers first.** If the question matches an answer the team has approved, or one of the campaign's own published statements, that answer is shown instantly. No model call is made.
-2. **Claude, from published sources only.** Otherwise the question goes to Claude (`claude-opus-5-5`) together with the source passages in `lib/corpus.ts`. The prompt allows only facts in those passages and requires citations. An answer that cites nothing valid is rejected. Computer-prepared answers are labelled as such, and Hausa answers built from English sources carry a translation notice.
-3. **Otherwise, to the team.** Questions that aren't covered, personal questions, and any question that arrives while the answer service is down get a reference (for example `NM-7K3Q9P`). The asker can leave an email or WhatsApp number. Requests for money or favours, and messages that aren't questions, are declined politely.
+**Default: the team answers.** Every question is stored, gets a reference (for example `NM-7K3Q9P`), and appears in `/admin` under *Waiting for an answer* and *All questions*. The team writes the answer there, optionally publishes it, and the asker sees it by tracking their reference (and can leave an email or WhatsApp number to be told). The only instant answers are for questions that nearly exactly match an approved answer or one of the campaign's own published statements (for example the Popular Topics questions), and those are stored and listed too.
 
-Without `ANTHROPIC_API_KEY` the site still works: approved answers are served, and every other question goes to the team.
+**Optional: Claude answers as well.** With `ASKNAMI_AI_ANSWERS=on` and `ANTHROPIC_API_KEY` both set, questions without an approved answer go to Claude (`claude-opus-5-5`) with the source passages in `lib/corpus.ts`. The prompt allows only facts in those passages and requires citations; an answer citing nothing valid is rejected and sent to the team. Computer-prepared answers are labelled as such, and the site's wording, terms and privacy notice switch to say so. Questions Claude can't answer from the sources still go to the team.
 
 ### Video questions
 

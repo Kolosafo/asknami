@@ -58,3 +58,12 @@ export function whatsappNumber(): string {
 export function claudeConfigured(): boolean {
   return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)
 }
+
+/**
+ * Automatic AI answers (Claude, writing from Nami's published statements). Off unless
+ * ASKNAMI_AI_ANSWERS=on and a Claude key are both set. Off, every question is stored and
+ * waits in /admin for the team; only a question matching a published statement is answered at once.
+ */
+export function aiAnswers(): boolean {
+  return process.env.ASKNAMI_AI_ANSWERS === 'on' && claudeConfigured()
+}

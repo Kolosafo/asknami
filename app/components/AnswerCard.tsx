@@ -8,6 +8,7 @@ import { Icon } from './Icons'
 
 function headLabel(d: AnswerView, S: Strings) {
   if (d.source === 'video') return S['head.video']
+  if (d.source === 'received') return S['head.received']
   if (d.source === 'personal') return S['head.personal']
   if (d.source === 'declined') return S['head.declined']
   if (d.refused) return S['head.refused']
