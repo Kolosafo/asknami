@@ -1,4 +1,4 @@
-# Ask Nami — asknami.com
+# Ask Nami — asknami.ng
 
 A citizen engagement platform for **Muhammad Mamman Nami**, PDP candidate for Governor of Niger State (election 6 February 2027), modelled on [askatiku.ng](https://askatiku.ng/). Run by **ButanShayiBoys Vanguard**, credited in the footer and named in the terms and privacy notice (`lib/site.ts`).
 

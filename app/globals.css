@@ -1110,3 +1110,15 @@ a.chan:hover, .channel-bar a.lang:hover { text-decoration: underline; }
 
 .card video { width: 100%; max-width: 520px; max-height: 360px; border-radius: 10px; background: #000; display: block; margin: 0 0 var(--s3); }
 @media (min-width: 620px) { .ask-actions .btn-primary { margin-left: auto; } }
+
+/* Voice: a warning colour for problems, and a pulsing dot while listening. */
+.voice-status.is-low { color: var(--amber-ink); font-weight: 600; }
+.voice-btn[aria-pressed="true"]::before {
+    content: "";
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #fff;
+    flex: none;
+    animation: listening 1.1s ease-in-out infinite;
+}
+@keyframes listening { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }

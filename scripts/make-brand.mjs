@@ -104,7 +104,7 @@ const OG = `
   <div style="position:absolute;right:60px;top:350px;width:640px;text-align:center;color:${C.ink};font-size:34px;font-weight:600;line-height:1.3">
     Ask about his plans for Niger State.<br><span style="color:${C.green}">See where every answer comes from.</span>
   </div>
-  <div style="position:absolute;right:60px;bottom:48px;width:640px;text-align:center;color:#4a5850;font-size:24px;font-weight:600;letter-spacing:1px">asknami.com · English · Hausa</div>
+  <div style="position:absolute;right:60px;bottom:48px;width:640px;text-align:center;color:#4a5850;font-size:24px;font-weight:600;letter-spacing:1px">asknami.ng · English · Hausa</div>
 </div>`
 const ogPng = render('og', OG, 1200, 630, false)
 await sharp(ogPng).resize(1200, 630).png({ compressionLevel: 9 }).toFile(out('brand/asknami-og.png'))

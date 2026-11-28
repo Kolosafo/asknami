@@ -5,7 +5,8 @@
 
 export const site = {
   name: 'Ask Nami',
-  url: 'https://asknami.com',
+  // The address people use; asknami.ng redirects here. Override with SITE_URL for previews.
+  url: process.env.SITE_URL || 'https://www.asknami.ng',
   candidate: 'Muhammad Mamman Nami',
   shortName: 'Nami',
   office: 'Governor of Niger State',

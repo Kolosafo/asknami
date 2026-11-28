@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { durationLabel, fmt, type AnswerView, type Strings } from '@/lib/types'
 import AnswerCard from './AnswerCard'
 import { Icon } from './Icons'
@@ -11,8 +11,8 @@ type Quota = { left: number; limit: number }
 /* --- voice input (the browser's own speech recognition; nothing is recorded or stored) --------- */
 
 type Recognition = {
-  lang: string; interimResults: boolean; continuous: boolean
-  start(): void; stop(): void
+  lang: string; interimResults: boolean; continuous: boolean; maxAlternatives: number
+  start(): void; stop(): void; abort(): void
   onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null
   onerror: ((e: { error: string }) => void) | null
   onend: (() => void) | null
@@ -25,34 +25,116 @@ function recognitionCtor(): (new () => Recognition) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null
 }
 
-function useVoice(lang: string, onText: (text: string, final: boolean) => void, S: Strings) {
+/** Longest a person can speak in one go. */
+export const VOICE_MAX_SECONDS = 60
+
+const joinText = (...parts: string[]) => parts.map((p) => p.trim()).filter(Boolean).join(' ')
+
+/*
+ * Browsers end speech recognition on their own: after the first pause when not continuous,
+ * after a stretch of silence, or after about a minute. Listening here lasts until the person
+ * presses Stop (or the time limit), so each time the browser ends a session, the words heard
+ * so far are kept and a new session starts. Android's Chrome repeats earlier words in
+ * continuous mode, so there each session is one phrase and the restart joins them up.
+ */
+function useVoice(lang: string, current: () => string, onText: (text: string) => void, S: Strings) {
   const supported = useSyncExternalStore(noSubscribe, () => recognitionCtor() !== null, () => false)
   const [on, setOn] = useState(false)
+  const [elapsed, setElapsed] = useState(0)
   const [status, setStatus] = useState<{ text: string; bad?: boolean } | null>(null)
-  const rec = useRef<Recognition | null>(null)
-  const heard = useRef(false)
+  const control = useRef<{ stop(): void; abort(): void } | null>(null)
+
+  useEffect(() => () => control.current?.abort(), [])
+
   const toggle = useCallback(() => {
-    if (on) { rec.current?.stop(); return }
+    if (control.current) { control.current.stop(); return }
     const Ctor = recognitionCtor()
     if (!Ctor) return
-    const r = new Ctor()
-    r.lang = lang === 'ha' ? 'ha-NG' : 'en-NG'
-    r.interimResults = true
-    r.continuous = false
-    heard.current = false
-    r.onresult = (e) => {
-      let text = ''
-      let final = false
-      for (let i = 0; i < e.results.length; i++) { text += e.results[i][0].transcript; final = e.results[i].isFinal }
-      heard.current = text.trim().length > 0
-      onText(text.trim(), final)
+    const android = /Android/i.test(navigator.userAgent)
+    const started = Date.now()
+    let quickEnds = 0            // sessions that ended at once, hearing nothing: a browser that cannot listen
+    let restarts = 0
+    let sessionStart = 0
+    let sessionHeard = false
+    let sessionSilent = false
+    let wanted = true
+    let ended = false
+    let kept = current().trim() // what was in the box before, plus finished sessions
+    let heard = ''               // the running session: final and interim words
+    let anything = false
+    let failure = ''
+    let active: Recognition | null = null
+
+    const done = () => {
+      if (ended) return
+      ended = true
+      wanted = false
+      clearInterval(timer)
+      control.current = null
+      setOn(false)
+      setStatus(failure ? { text: failure, bad: true } : anything ? { text: S['voice.heard'] } : { text: S['voice.none'], bad: true })
     }
-    r.onerror = (e) => setStatus({ text: e.error === 'not-allowed' || e.error === 'service-not-allowed' ? S['voice.mic'] : S['voice.failed'], bad: true })
-    r.onend = () => { setOn(false); if (heard.current) setStatus({ text: S['voice.heard'] }) }
-    rec.current = r
-    try { r.start(); setOn(true); setStatus({ text: S['voice.recording'] }) } catch { setStatus({ text: S['voice.failed'], bad: true }) }
-  }, [on, lang, onText, S])
-  return { supported, on, status, toggle }
+    const stop = () => {
+      wanted = false
+      try { active?.stop() } catch { done() }
+      setTimeout(done, 2500) // some browsers never fire "end" after stop()
+    }
+    const begin = () => {
+      const r = new Ctor()
+      r.lang = lang === 'ha' ? 'ha-NG' : 'en-NG'
+      r.interimResults = true
+      r.continuous = !android
+      r.maxAlternatives = 1
+      heard = ''
+      sessionStart = Date.now()
+      sessionHeard = false
+      sessionSilent = false
+      r.onresult = (e) => {
+        let text = ''
+        for (let i = 0; i < e.results.length; i++) text += e.results[i][0].transcript
+        heard = text
+        if (text.trim()) { anything = true; sessionHeard = true }
+        onText(joinText(kept, text))
+      }
+      r.onerror = (e) => {
+        if (e.error === 'no-speech') { sessionSilent = true; return } // silence: keep listening
+        if (e.error === 'aborted') return
+        failure = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? S['voice.mic']
+          : e.error === 'language-not-supported' ? S['voice.lang']
+          : e.error === 'network' ? S['voice.network'] : S['voice.failed']
+        wanted = false
+      }
+      r.onend = () => {
+        kept = joinText(kept, heard)
+        heard = ''
+        const now = Date.now()
+        const quick = now - sessionStart < 1000 && !sessionHeard && !sessionSilent
+        quickEnds = quick ? quickEnds + 1 : 0
+        // Restart unless the person stopped, time is up, or the browser keeps ending at once.
+        if (wanted && !ended && now - started < VOICE_MAX_SECONDS * 1000 && quickEnds < 3 && restarts < 200) {
+          restarts++
+          try { begin(); return } catch { failure = failure || S['voice.failed'] }
+        }
+        if (wanted && quickEnds >= 3) failure = failure || S['voice.failed']
+        done()
+      }
+      active = r
+      r.start()
+    }
+    const timer = setInterval(() => {
+      const s = Math.floor((Date.now() - started) / 1000)
+      setElapsed(s)
+      if (s >= VOICE_MAX_SECONDS && wanted) stop()
+    }, 250)
+
+    control.current = { stop, abort: () => { wanted = false; ended = true; clearInterval(timer); try { active?.abort() } catch { /* already ended */ } } }
+    setElapsed(0)
+    setOn(true)
+    setStatus({ text: S['voice.recording'] })
+    try { begin() } catch { failure = S['voice.failed']; done() }
+  }, [lang, current, onText, S])
+
+  return { supported, on, elapsed, status, toggle }
 }
 
 /* --- the page ---------------------------------------------------------------------------------- */
@@ -151,7 +233,7 @@ export default function HomeClient(props: {
     xhr.send(v.file)
   }
 
-  const voice = useVoice(lang, useCallback((text: string) => setQuestion(text.slice(0, max)), [max]), S)
+  const voice = useVoice(lang, useCallback(() => box.current?.value ?? '', []), useCallback((text: string) => setQuestion(text.slice(0, max)), [max]), S)
 
   const focusBox = () => {
     form.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -222,7 +304,7 @@ export default function HomeClient(props: {
             <div className="ask-tools">
               {voice.supported && !video && (
                 <button type="button" className="voice-btn" aria-pressed={voice.on} onClick={voice.toggle}>
-                  <Icon name="mic" /> <span>{voice.on ? S['voice.stop'] : S['voice.start']}</span>
+                  <Icon name="mic" /> <span>{voice.on ? `${S['voice.stop']} · ${clock(voice.elapsed)}` : S['voice.start']}</span>
                 </button>
               )}
               {!video && (
@@ -302,7 +384,8 @@ function Suggest(props: { lang: 'en' | 'ha'; S: Strings; suggestTopics: { key: s
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(null)
   const [choice, setChoice] = useState(false)
-  const voice = useVoice(lang, useCallback((t: string) => setText(t), []), S)
+  const area = useRef<HTMLTextAreaElement>(null)
+  const voice = useVoice(lang, useCallback(() => area.current?.value ?? '', []), useCallback((t: string) => setText(t.slice(0, props.maxSuggestion)), [props.maxSuggestion]), S)
 
   async function send(asSuggestion: boolean) {
     if (!text.trim()) return
@@ -330,7 +413,7 @@ function Suggest(props: { lang: 'en' | 'ha'; S: Strings; suggestTopics: { key: s
       <h2 id="suggest-heading">{S['suggest.h2']}</h2>
       <form onSubmit={(e) => { e.preventDefault(); send(false) }} autoComplete="off">
         <label className="visually-hidden" htmlFor="suggest-text">{S['suggest.label']}</label>
-        <textarea id="suggest-text" rows={3} maxLength={props.maxSuggestion} lang={lang} placeholder={S['suggest.placeholder']}
+        <textarea id="suggest-text" ref={area} rows={3} maxLength={props.maxSuggestion} lang={lang} placeholder={S['suggest.placeholder']}
           value={text} onChange={(e) => { setText(e.target.value); setChoice(false) }} />
         <div className="suggest-row">
           <label className="visually-hidden" htmlFor="suggest-topic">{S['suggest.topic']}</label>
@@ -340,12 +423,12 @@ function Suggest(props: { lang: 'en' | 'ha'; S: Strings; suggestTopics: { key: s
           </select>
           {voice.supported && (
             <button type="button" className="voice-btn" aria-pressed={voice.on} onClick={voice.toggle}>
-              <Icon name="mic" /> <span>{voice.on ? S['voice.stop'] : S['suggest.voice']}</span>
+              <Icon name="mic" /> <span>{voice.on ? `${S['voice.stop']} · ${clock(voice.elapsed)}` : S['suggest.voice']}</span>
             </button>
           )}
           <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? S['suggest.sending'] : S['suggest.send']}</button>
         </div>
-        {voice.status && <p className="voice-status" aria-live="polite">{voice.status.text}</p>}
+        {voice.status && <p className={`voice-status${voice.status.bad ? ' is-low' : ''}`} aria-live="polite">{voice.status.text}</p>}
         {status && <p className={`suggest-status${status.bad ? ' is-bad' : ''}`} role="status">{status.text}</p>}
         {choice && (
           <div className="suggest-choice">
