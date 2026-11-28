@@ -236,3 +236,82 @@ export async function openVideo(file: string, range: string | null, signal?: Abo
     throw new StorageUnavailableError()
   }
 }
+
+/* --- direct uploads -----------------------------------------------------------------------------
+ * The browser uploads a video straight to private Storage with a one-time signed link, so the
+ * file never passes through the website's server (Vercel refuses request bodies over 4.5 MB).
+ * The server issues the link, then inspects the stored file before recording the question.
+ */
+
+const EXT_BY_MIME: Record<string, keyof typeof MIME> = {
+  'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/3gpp': '3gp',
+}
+
+/** A one-time upload link for a new private file. Cloud storage only. */
+export async function createDirectUpload(declaredType: string): Promise<{ file: string; url: string; contentType: string }> {
+  const ext = EXT_BY_MIME[declaredType] ?? 'mp4'
+  const file = `${randomUUID()}.${ext}`
+  try {
+    const { data, error } = await getSupabase().storage.from(VIDEO_BUCKET).createSignedUploadUrl(file)
+    if (error || !data?.signedUrl) throw new StorageUnavailableError()
+    return { file, url: data.signedUrl, contentType: MIME[ext] }
+  } catch {
+    throw new StorageUnavailableError()
+  }
+}
+
+/** Size and true container of an uploaded file, read from its first bytes. Null when nothing was uploaded. */
+export async function inspectUpload(file: string): Promise<{ bytes: number; ext: keyof typeof MIME | null } | null> {
+  if (!NAME.test(file)) return null
+  try {
+    const { data, error } = await getSupabase().storage.from(VIDEO_BUCKET).createSignedUrl(file, 60)
+    if (error) { if (missingObject(error)) return null; throw new StorageUnavailableError() }
+    if (!data?.signedUrl) throw new StorageUnavailableError()
+    const response = await fetch(data.signedUrl, { cache: 'no-store', headers: { Range: 'bytes=0-15' }, signal: AbortSignal.timeout(15_000) })
+    if (response.status === 404 || response.status === 400) { await response.body?.cancel().catch(() => undefined); return null }
+    if (response.status !== 206 && response.status !== 200) { await response.body?.cancel().catch(() => undefined); throw new StorageUnavailableError() }
+    const total = response.status === 206
+      ? Number(response.headers.get('content-range')?.split('/')[1])
+      : Number(response.headers.get('content-length'))
+    const head = Buffer.from(await response.arrayBuffer()).subarray(0, 16)
+    if (!Number.isSafeInteger(total) || total < 1) return null
+    return { bytes: total, ext: sniff(head) }
+  } catch (error) {
+    if (error instanceof StorageUnavailableError) throw error
+    throw new StorageUnavailableError()
+  }
+}
+
+/** Give a stored file the extension of its real container, so it is served with the right type. */
+export async function renameUpload(file: string, ext: keyof typeof MIME): Promise<string> {
+  const current = file.split('.').pop()
+  if (current === ext) return file
+  const renamed = `${file.slice(0, file.lastIndexOf('.'))}.${ext}`
+  const { error } = await getSupabase().storage.from(VIDEO_BUCKET).move(file, renamed)
+  if (error) throw new StorageUnavailableError()
+  return renamed
+}
+
+export function mimeFor(ext: keyof typeof MIME): string {
+  return MIME[ext]
+}
+
+/**
+ * Remove uploads that were never turned into a question (the person closed the page, or the
+ * upload failed). Upload links last two hours, so only files older than three hours are
+ * considered, and never one a question still refers to. Best effort: failures are ignored.
+ */
+export async function sweepAbandonedUploads(referenced: Set<string>) {
+  try {
+    const storage = getSupabase().storage.from(VIDEO_BUCKET)
+    const { data } = await storage.list('', { limit: 100, sortBy: { column: 'created_at', order: 'asc' } })
+    const cutoff = Date.now() - 3 * 60 * 60 * 1000
+    const stale = (data ?? [])
+      .filter((o) => NAME.test(o.name) && !referenced.has(o.name) && o.created_at && Date.parse(o.created_at) < cutoff)
+      .map((o) => o.name)
+      .slice(0, 50)
+    if (stale.length) await storage.remove(stale)
+  } catch {
+    // Cleanup is opportunistic; the next upload tries again.
+  }
+}

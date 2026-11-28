@@ -17,6 +17,14 @@ export class QuestionQuotaError extends Error {
   }
 }
 
+/** The same uploaded video was already recorded as a question (a repeated completion request). */
+export class DuplicateVideoError extends Error {
+  constructor(readonly ref: string) {
+    super('This video has already been sent.')
+    this.name = 'DuplicateVideoError'
+  }
+}
+
 /** answer_id is set only for a published answer, which has its own page to share; report is the question's reference. */
 export type AskResponse = AnswerView & { quota: Quota }
 
@@ -162,6 +170,8 @@ export async function recordVideoQuestion(
     if ((day[dKey] ?? 0) >= dailyLimit()) throw new QuestionQuotaError('device')
     if (iKey && (day[iKey] ?? 0) >= ipDailyLimit()) throw new QuestionQuotaError('network')
     day[dKey] = (day[dKey] ?? 0) + 1
+    const existing = db.questions.find((q) => q.video?.file === video.file)
+    if (existing) throw new DuplicateVideoError(existing.ref)
     if (iKey) day[iKey] = (day[iKey] ?? 0) + 1
     const ref = newRef(new Set(db.questions.map((q) => q.ref)))
     db.questions.push({

@@ -25,6 +25,10 @@ function recognitionCtor(): (new () => Recognition) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null
 }
 
+/** A fresh key for each answer card, so a new answer replaces the old one cleanly. */
+let resultKey = 0
+const nextResultKey = () => ++resultKey
+
 /** Longest a person can speak in one go. */
 export const VOICE_MAX_SECONDS = 60
 
@@ -161,6 +165,11 @@ function videoSeconds(url: string): Promise<number> {
 function sizeLabel(bytes: number) {
   return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
+/** "1 min" / "minti 1": the length limit, short enough for a button. */
+function shortDuration(lang: string, seconds: number) {
+  if (seconds % 60 === 0) return lang === 'ha' ? `minti ${seconds / 60}` : `${seconds / 60} min`
+  return lang === 'ha' ? `daƙiƙa ${seconds}` : `${seconds} sec`
+}
 function clock(s: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
@@ -180,6 +189,9 @@ export default function HomeClient(props: {
   const box = useRef<HTMLTextAreaElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const notice = useRef<HTMLDivElement>(null)
+  // On a phone the message can be below the fold: bring it into view.
+  useEffect(() => { if (error) notice.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }, [error])
   const count = Array.from(question).length
   const maxLabel = durationLabel(lang, props.videoMaxSeconds)
 
@@ -192,45 +204,96 @@ export default function HomeClient(props: {
   async function pickVideo(file: File | undefined) {
     setError(null)
     if (!file) return
-    if (!file.type.startsWith('video/') && !VIDEO_EXT.test(file.name)) { setError({ text: S['video.bad_type'] }); return }
-    if (file.size > props.videoMaxMb * 1024 * 1024) { setError({ text: fmt(S['video.too_big'], { mb: props.videoMaxMb }) }); return }
+    const refuse = (text: string) => { if (picker.current) picker.current.value = ''; setError({ text }) }
+    if (!file.type.startsWith('video/') && !VIDEO_EXT.test(file.name)) { refuse(S['video.bad_type']); return }
+    if (file.size > props.videoMaxMb * 1024 * 1024) {
+      refuse(fmt(S['video.too_big_size'], { size: (file.size / 1024 / 1024).toFixed(1), mb: props.videoMaxMb, s: maxLabel }))
+      return
+    }
     const url = URL.createObjectURL(file)
     const seconds = await videoSeconds(url)
-    if (seconds > props.videoMaxSeconds + 1) { URL.revokeObjectURL(url); setError({ text: fmt(S['video.too_long'], { s: maxLabel }) }); return }
+    if (seconds > props.videoMaxSeconds + 1) {
+      URL.revokeObjectURL(url)
+      refuse(fmt(S['video.too_long_was'], { len: clock(seconds), s: maxLabel }))
+      return
+    }
     if (video) URL.revokeObjectURL(video.url)
     setVideo({ file, url, seconds })
     focusBox()
   }
 
-  /* Sent as the raw body (XMLHttpRequest, for upload progress), with the note and language as headers. */
-  function sendVideo(v: PickedVideo, note: string) {
+  /*
+   * A video question goes in three steps: ask the site for a one-time upload link (it checks the
+   * allowance and size), upload the file straight to private storage with a progress bar, then
+   * ask the site to record the question. Uploading straight to storage avoids the hosting limit
+   * on request size. With local storage the site says so, and the video is posted to it instead.
+   */
+  async function sendVideo(v: PickedVideo, note: string) {
     setError(null)
     setResult(null)
     setBusy(true)
     setProgress(0)
-    const xhr = new XMLHttpRequest()
-    xhr.open('POST', '/api/video')
-    xhr.setRequestHeader('Content-Type', v.file.type.startsWith('video/') ? v.file.type : 'video/mp4')
-    xhr.setRequestHeader('X-Lang', lang)
-    xhr.setRequestHeader('X-Note', encodeURIComponent(note))
-    xhr.setRequestHeader('X-Duration', String(v.seconds))
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) setProgress(Math.min(99, Math.round((e.loaded / e.total) * 100))) }
-    const finish = () => { setBusy(false); setProgress(null) }
-    xhr.onload = () => {
-      finish()
-      let d: Record<string, unknown> = {}
-      try { d = JSON.parse(xhr.responseText) } catch { /* not JSON: a proxy error page */ }
-      if (d.quota) setQuota(d.quota as Quota)
-      if (xhr.status !== 200 || d.error) {
-        setError({ text: typeof d.error === 'string' ? d.error : xhr.status === 413 ? fmt(S['video.too_big'], { mb: props.videoMaxMb }) : S['video.failed'], browse: d.browse as string | undefined })
-        return
+    const fail = (text: string, browse?: string) => setError({ text, browse })
+    const type = v.file.type.startsWith('video/') ? v.file.type : 'video/mp4'
+    try {
+      const startRes = await fetch('/api/video/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lang, bytes: String(v.file.size), seconds: String(v.seconds), type }),
+      })
+      const start = await startRes.json().catch(() => ({})) as Record<string, unknown>
+      if (start.quota) setQuota(start.quota as Quota)
+      if (!startRes.ok || start.error) { fail(typeof start.error === 'string' ? start.error : S['video.failed'], start.browse as string | undefined); return }
+
+      let d: Record<string, unknown>
+      if (start.mode === 'direct') {
+        const put = await upload('PUT', String(start.url), {
+          'Content-Type': String(start.contentType), 'x-upsert': 'false', 'cache-control': 'max-age=0',
+        }, v.file)
+        if (put.status < 200 || put.status >= 300) {
+          fail(put.status === 413 ? fmt(S['video.too_big'], { mb: props.videoMaxMb }) : S['video.failed'])
+          return
+        }
+        setProgress(100)
+        const doneRes = await fetch('/api/video/complete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ticket: String(start.ticket), note, lang, seconds: String(v.seconds) }),
+        })
+        d = await doneRes.json().catch(() => ({})) as Record<string, unknown>
+        if (!doneRes.ok) d.error ??= S['video.failed']
+      } else {
+        const post = await upload('POST', '/api/video', {
+          'Content-Type': type, 'X-Lang': lang, 'X-Note': encodeURIComponent(note), 'X-Duration': String(v.seconds),
+        }, v.file)
+        try { d = JSON.parse(post.text) } catch { d = {} }
+        if (post.status !== 200 && !d.error) d.error = post.status === 413 ? fmt(S['video.too_big'], { mb: props.videoMaxMb }) : S['video.failed']
       }
-      setResult({ data: d as unknown as AnswerView, question: note, n: Date.now() })
+      if (d.quota) setQuota(d.quota as Quota)
+      if (d.error) { fail(String(d.error), d.browse as string | undefined); return }
+      setResult({ data: d as unknown as AnswerView, question: note, n: nextResultKey() })
       setQuestion('')
       dropVideo()
+    } catch {
+      fail(S['video.failed'])
+    } finally {
+      setBusy(false)
+      setProgress(null)
     }
-    xhr.onerror = () => { finish(); setError({ text: S['video.failed'] }) }
-    xhr.send(v.file)
+  }
+
+  /* XMLHttpRequest rather than fetch, because only it reports upload progress. */
+  function upload(method: string, url: string, headers: Record<string, string>, body: Blob): Promise<{ status: number; text: string }> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open(method, url)
+      for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v)
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) setProgress(Math.min(99, Math.round((e.loaded / e.total) * 100))) }
+      xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText })
+      xhr.onerror = () => reject(new Error('upload failed'))
+      xhr.onabort = () => reject(new Error('upload aborted'))
+      xhr.send(body)
+    })
   }
 
   const voice = useVoice(lang, useCallback(() => box.current?.value ?? '', []), useCallback((text: string) => setQuestion(text.slice(0, max)), [max]), S)
@@ -310,6 +373,7 @@ export default function HomeClient(props: {
               {!video && (
                 <button type="button" className="voice-btn" onClick={() => picker.current?.click()}>
                   <Icon name="video" /> <span>{S['video.button']}</span>
+                  <span className="btn-note">{fmt(S['video.max'], { s: shortDuration(lang, props.videoMaxSeconds) })}</span>
                 </button>
               )}
             </div>
@@ -319,6 +383,12 @@ export default function HomeClient(props: {
             </button>
           </div>
         </form>
+        {error && (
+          <div className="notice" role="alert" ref={notice}>
+            {error.text}
+            {error.browse && <> <a href={error.browse}>{S['quota.browse']}</a></>}
+          </div>
+        )}
         {video && <p className="video-hint">{fmt(S['video.hint'], { s: maxLabel, mb: props.videoMaxMb })}</p>}
         {voice.status && <p className={`voice-status${voice.status.bad ? ' is-low' : ''}`} aria-live="polite">{voice.status.text}</p>}
         <p className="ask-wait">{S['ask.wait']}</p>
@@ -328,12 +398,6 @@ export default function HomeClient(props: {
         </p>
         {props.whatsapp && (
           <p className="ask-whatsapp"><a className="share-btn share-whatsapp" href="/wa" rel="nofollow"><Icon name="whatsapp" small /> {S['ask.whatsapp']}</a></p>
-        )}
-        {error && (
-          <div className="notice" role="alert">
-            {error.text}
-            {error.browse && <> <a href={error.browse}>{S['quota.browse']}</a></>}
-          </div>
         )}
       </section>
 

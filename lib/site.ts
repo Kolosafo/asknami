@@ -31,10 +31,10 @@ export function videoMaxMb(): number {
   const n = Number(process.env.VIDEO_MAX_MB ?? 50)
   return Number.isFinite(n) && n >= 1 && n <= 500 ? Math.floor(n) : 50
 }
-/** Longest video question, in seconds, checked in the browser before upload (VIDEO_MAX_SECONDS, default 120). */
+/** Longest video question, in seconds, checked in the browser before upload (VIDEO_MAX_SECONDS, default 60). Short clips keep files small. */
 export function videoMaxSeconds(): number {
-  const n = Number(process.env.VIDEO_MAX_SECONDS ?? 120)
-  return Number.isFinite(n) && n >= 10 && n <= 900 ? Math.floor(n) : 120
+  const n = Number(process.env.VIDEO_MAX_SECONDS ?? 60)
+  return Number.isFinite(n) && n >= 10 && n <= 900 ? Math.floor(n) : 60
 }
 
 /** Questions a device may ask per day (Nigerian calendar day). askatiku.ng uses 1. */
